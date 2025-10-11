@@ -1,0 +1,266 @@
+databaseChangeLog:
+  - changeSet:
+      id: 000-ext-uuid-ossp
+      author: you
+      changes:
+        - sql:
+            sql: 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp";'
+
+  - changeSet:
+      id: 001-entry-type
+      author: you
+      preConditions:
+        - not:
+            sqlCheck:
+              expectedResult: "1"
+              sql: "SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_type WHERE typname='entry_type') THEN 1 ELSE 0 END"
+      changes:
+        - sql:
+            sql: "CREATE TYPE entry_type AS ENUM ('EXPENSE','INCOME');"
+
+  - changeSet:
+      id: 002-category-type
+      author: you
+      preConditions:
+        - not:
+            sqlCheck:
+              expectedResult: "1"
+              sql: "SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_type WHERE typname='category_type') THEN 1 ELSE 0 END"
+      changes:
+        - sql:
+            sql: "CREATE TYPE category_type AS ENUM ('EXPENSE','INCOME');"
+
+
+  - changeSet:
+      id: 010-user_account
+      author: you
+      changes:
+        - createTable:
+            tableName: user_account
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  defaultValueComputed: uuid_generate_v4()
+                  constraints:
+                    primaryKey: true
+              - column:
+                  name: tg_user_id
+                  type: bigint
+                  constraints:
+                    nullable: false
+                    unique: true
+              - column:
+                  name: username
+                  type: text
+              - column:
+                  name: created_at
+                  type: timestamptz
+                  defaultValueComputed: now()
+
+  - changeSet:
+      id: 011-app_group
+      author: you
+      changes:
+        - createTable:
+            tableName: app_group
+            columns:
+              - column: { name: id, type: uuid, defaultValueComputed: uuid_generate_v4(), constraints: { primaryKey: true } }
+              - column: { name: name, type: text, constraints: { nullable: false } }
+              - column: { name: owner_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: created_at, type: timestamptz, defaultValueComputed: now() }
+        - addForeignKeyConstraint:
+            baseTableName: app_group
+            baseColumnNames: owner_id
+            referencedTableName: user_account
+            referencedColumnNames: id
+            constraintName: fk_group_owner
+
+  - changeSet:
+      id: 012-group_member
+      author: you
+      changes:
+        - createTable:
+            tableName: group_member
+            columns:
+              - column: { name: user_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: group_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: created_at, type: timestamptz, defaultValueComputed: now() }
+        - addPrimaryKey:
+            tableName: group_member
+            columnNames: user_id, group_id
+            constraintName: pk_group_member
+        - addForeignKeyConstraint:
+            baseTableName: group_member
+            baseColumnNames: user_id
+            referencedTableName: user_account
+            referencedColumnNames: id
+            onDelete: CASCADE
+            constraintName: fk_gm_user
+        - addForeignKeyConstraint:
+            baseTableName: group_member
+            baseColumnNames: group_id
+            referencedTableName: app_group
+            referencedColumnNames: id
+            onDelete: CASCADE
+            constraintName: fk_gm_group
+        - createIndex:
+            indexName: ix_gm_group
+            tableName: group_member
+            columns:
+              - column: { name: group_id }
+        - createIndex:
+            indexName: ix_gm_user
+            tableName: group_member
+            columns:
+              - column: { name: user_id }
+
+  - changeSet:
+      id: 020-category
+      author: you
+      changes:
+        - createTable:
+            tableName: category
+            columns:
+              - column: { name: id, type: uuid, defaultValueComputed: uuid_generate_v4(), constraints: { primaryKey: true } }
+              - column: { name: group_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: name, type: text, constraints: { nullable: false } }
+              - column: { name: type, type: category_type, constraints: { nullable: false } }
+              - column: { name: parent_id, type: uuid }
+              - column: { name: created_at, type: timestamptz, defaultValueComputed: now() }
+        - addForeignKeyConstraint:
+            baseTableName: category
+            baseColumnNames: group_id
+            referencedTableName: app_group
+            referencedColumnNames: id
+            onDelete: CASCADE
+            constraintName: fk_category_group
+        - addForeignKeyConstraint:
+            baseTableName: category
+            baseColumnNames: parent_id
+            referencedTableName: category
+            referencedColumnNames: id
+            onDelete: SET NULL
+            constraintName: fk_category_parent
+        - addUniqueConstraint:
+            tableName: category
+            columnNames: group_id, name, type
+            constraintName: uq_category_name_per_group_type
+        - createIndex:
+            indexName: ix_category_group_type
+            tableName: category
+            columns:
+              - column: { name: group_id }
+              - column: { name: type }
+
+  - changeSet:
+      id: 021-tag
+      author: you
+      changes:
+        - createTable:
+            tableName: tag
+            columns:
+              - column: { name: id, type: uuid, defaultValueComputed: uuid_generate_v4(), constraints: { primaryKey: true } }
+              - column: { name: group_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: slug, type: text, constraints: { nullable: false } }
+              - column: { name: category_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: created_at, type: timestamptz, defaultValueComputed: now() }
+        - addForeignKeyConstraint:
+            baseTableName: tag
+            baseColumnNames: group_id
+            referencedTableName: app_group
+            referencedColumnNames: id
+            onDelete: CASCADE
+            constraintName: fk_tag_group
+        - addForeignKeyConstraint:
+            baseTableName: tag
+            baseColumnNames: category_id
+            referencedTableName: category
+            referencedColumnNames: id
+            onDelete: RESTRICT
+            constraintName: fk_tag_category
+        - addUniqueConstraint:
+            tableName: tag
+            columnNames: group_id, slug
+            constraintName: uq_tag_slug_per_group
+        - createIndex:
+            indexName: ix_tag_group
+            tableName: tag
+            columns:
+              - column: { name: group_id }
+  - changeSet:
+      id: ck_tag_slug_format
+      author: you
+      changes:
+        - sql:
+            sql: |
+              ALTER TABLE tag
+              ADD CONSTRAINT ck_tag_slug_format
+              CHECK (slug ~ '^[[:alnum:]_\\-]{1,32}$');
+
+  - changeSet:
+      id: 030-ledger_entry
+      author: you
+      changes:
+        - createTable:
+            tableName: ledger_entry
+            columns:
+              - column: { name: id, type: uuid, defaultValueComputed: uuid_generate_v4(), constraints: { primaryKey: true } }
+              - column: { name: group_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: user_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: type, type: entry_type, constraints: { nullable: false } }
+              - column: { name: category_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: tag_slug, type: text }
+              - column:
+                  name: amount
+                  type: numeric(14,2)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: occurred_at
+                  type: timestamptz
+                  constraints:
+                    nullable: false
+              - column: { name: description, type: text }
+              - column: { name: created_at, type: timestamptz, defaultValueComputed: now() }
+        - addForeignKeyConstraint:
+            baseTableName: ledger_entry
+            baseColumnNames: group_id
+            referencedTableName: app_group
+            referencedColumnNames: id
+            onDelete: CASCADE
+            constraintName: fk_ledger_group
+        - addForeignKeyConstraint:
+            baseTableName: ledger_entry
+            baseColumnNames: user_id
+            referencedTableName: user_account
+            referencedColumnNames: id
+            onDelete: RESTRICT
+            constraintName: fk_ledger_user
+        - addForeignKeyConstraint:
+            baseTableName: ledger_entry
+            baseColumnNames: category_id
+            referencedTableName: category
+            referencedColumnNames: id
+            onDelete: RESTRICT
+            constraintName: fk_ledger_category
+        - createIndex:
+            indexName: ix_ledger_group_date
+            tableName: ledger_entry
+            columns:
+              - column: { name: group_id }
+              - column: { name: occurred_at, descending: true }
+        - createIndex:
+            indexName: ix_ledger_user_date
+            tableName: ledger_entry
+            columns:
+              - column: { name: user_id }
+              - column: { name: occurred_at }
+  - changeSet:
+      id: ck_ledger_amount_positive
+      author: you
+      changes:
+        - sql:
+            sql: |
+              ALTER TABLE ledger_entry
+              ADD CONSTRAINT ck_amount_positive CHECK (amount > 0);
