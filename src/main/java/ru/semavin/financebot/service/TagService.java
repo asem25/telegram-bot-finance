@@ -8,6 +8,7 @@ import ru.semavin.financebot.models.entities.Tag;
 import ru.semavin.financebot.service.repository.CategoryRepository;
 import ru.semavin.financebot.service.repository.TagRepository;
 
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -24,5 +25,9 @@ public class TagService {
         Category cat = categories.findByNameAnyType(groupId, categoryName.trim())
                 .orElseThrow(() -> new IllegalArgumentException("Категория не найдена: " + categoryName));
         return tags.create(groupId, slug, cat.id());
+    }
+
+    public List<Tag> findByAllByCategory(UUID groupId, UUID categoryId) {
+        return tags.findByCategory(groupId, categoryId);
     }
 }

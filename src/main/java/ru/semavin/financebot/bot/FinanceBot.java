@@ -4,13 +4,15 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-import org.telegram.telegrambots.client.okhttp.OkHttpTelegramClient;
 import org.telegram.telegrambots.longpolling.util.LongPollingSingleThreadUpdateConsumer;
-import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import ru.semavin.financebot.models.entities.Group;
 import ru.semavin.financebot.models.entities.UserAccount;
+import ru.semavin.financebot.models.enums.CALLBACK;
 import ru.semavin.financebot.service.*;
+import ru.semavin.financebot.util.KeyBoardCreaterService;
+
+import java.util.UUID;
 
 @Slf4j
 @Component
@@ -22,15 +24,18 @@ public class FinanceBot implements LongPollingSingleThreadUpdateConsumer {
     @Value("${user2}")
     private String user2;
 
-    private final CategoryService categoryService;
-    private final TagService tagService;
+    private final KeyBoardCreaterService keyBoardCreaterService;
     private final TagPostingService tagPostingService;
-    private final UserService userService;
-    private final OkHttpTelegramClient client;
+    private final CategoryService categoryService;
+    private final MessageSender messageSender;
     private final GroupService groupService;
+    private final UserService userService;
+    private final TagService tagService;
+
 
     @Override
     public void consume(Update update) {
+        log.info("Update with message {}", update.getMessage());
         if (update.hasMessage() && update.getMessage().hasText()) {
             try {
                 handleText(update);
@@ -38,27 +43,86 @@ public class FinanceBot implements LongPollingSingleThreadUpdateConsumer {
                 log.error(e.getMessage(), e);
             }
         }
+        if (update.hasCallbackQuery()) {
+            try {
+                handleCallBack(update);
+            } catch (Exception e) {
+                log.error(e.getMessage(), e);
+            }
+        }
+    }
+
+    private void handleCallBack(Update update) throws Exception {
+        var chatId = update.getCallbackQuery().getMessage().getChatId();
+        var text = update.getCallbackQuery().getData();
+        var group = groupService.getByName("ААСВВ");
+
+        if (text.contains(CALLBACK.CATEGORY.getValue())) {
+            handleOneCategories(chatId, text, group);
+            return;
+        }
+
+        if (text.contains(CALLBACK.BACK_TO_CATEGORY.getValue())) {
+            handleFindAllCategories(chatId, group.id());
+            return;
+        }
+
     }
 
     private void handleText(Update update) throws Exception {
         var chatId = update.getMessage().getChatId();
         var text = update.getMessage().getText();
         var username = update.getMessage().getFrom().getUserName();
+        var group = groupService.getByName("ААСВВ");
 
         if (text.equalsIgnoreCase("/start")) {
             if (startCall(username, chatId)) return;
         }
 
+        if (text.equalsIgnoreCase("Категории")) {
+            handleFindAllCategories(chatId, group.id());
+            return;
+        }
+
         var user = userService.getById(chatId);
-        var group = groupService.getByName("ААСВВ");
 
         var parse = Parser.parse(text);
         switch (parse) {
             case Parser.CreateCategory cc -> createCategory(cc, group, chatId);
             case Parser.CreateTag ct -> createTag(ct, group, chatId);
             case Parser.TagAmount ta -> addByTag(ta, group, user, chatId);
-            default -> reply(chatId, "Сообщение не обработано!");
+            default -> messageSender.sendText(chatId, "Сообщение не обработано!");
 
+        }
+    }
+
+    private void handleOneCategories(Long chatId, String text, Group group) throws Exception {
+        var uuidFromText = UUID.fromString(text.replace(CALLBACK.CATEGORY.getValue(), ""));
+
+        try {
+            messageSender.sendInlineBoard(chatId,
+                    categoryService
+                            .findByNameWithTagWithoutRubles(group.id(), uuidFromText)
+                            .toString(),
+                    keyBoardCreaterService
+                            .backToCategories());
+        } catch (Exception e) {
+            log.error("Ошибка! {}", e.getMessage());
+            messageSender.sendText(chatId,
+                    e.getMessage()
+            );
+        }
+    }
+
+    private void handleFindAllCategories(Long chatId, UUID groupId) throws Exception {
+        try {
+            messageSender.sendInlineBoard(chatId, "Выберите категорию: ",
+                    keyBoardCreaterService.createWithCategories(groupId));
+        } catch (Exception e) {
+            log.error("Ошибка! {}", e.getMessage());
+            messageSender.sendText(chatId,
+                    e.getMessage()
+            );
         }
     }
 
@@ -68,16 +132,19 @@ public class FinanceBot implements LongPollingSingleThreadUpdateConsumer {
                 ta.tagSlug(),
                 ta.amount(),
                 ta.description());
-        reply(chatId, "В категорию " + added.getType().name() + " зачислено " + added.getAmount());
+        messageSender.sendText(chatId, "В категорию " +
+                added.getType().name() + " зачислено " +
+                added.getAmount());
     }
 
     private void createTag(Parser.CreateTag ct, Group group, Long chatId) throws Exception {
         var tag = tagService.create(group.id(),
                 ct.slug(), ct.categoryName());
         if (tag != null) {
-            reply(chatId, "Тэг успешно добавлен!");
+            messageSender.
+                    sendText(chatId, "Тэг успешно добавлен!");
         } else {
-            reply(chatId, "Тэг не добавлен!");
+            messageSender.sendText(chatId, "Тэг не добавлен!");
         }
     }
 
@@ -86,9 +153,9 @@ public class FinanceBot implements LongPollingSingleThreadUpdateConsumer {
                 .createOrGet(group.id(),
                         cc.name(), cc.kind());
         if (category != null) {
-            reply(chatId, "Категория успешно добавлена!");
+            messageSender.sendText(chatId, "Категория успешно добавлена!");
         } else {
-            reply(chatId, "Ошибка при создании категории!");
+            messageSender.sendText(chatId, "Ошибка при создании категории!");
         }
     }
 
@@ -96,17 +163,17 @@ public class FinanceBot implements LongPollingSingleThreadUpdateConsumer {
         if (username.equalsIgnoreCase(user1)
                 || username.equalsIgnoreCase(user2)) {
             var user = userService.create(chatId, username);
-            reply(chatId, "Успешно зарегистрированы!");
+            messageSender.sendText(chatId, "Успешно зарегистрированы!");
             if (groupService.getByName("ААСВВ") == null)
                 groupService.createGroup("ААСВВ", user.id());
             return true;
         } else {
-            reply(chatId, "Недоступно для Вас");
+            log.warn("Пользователь с ником {} попытался пользоваться ботом",
+                    username);
+            messageSender.sendText(chatId, "Недоступно для Вас." +
+                    " Создатель уже в курсе, что вы попытались пользоваться.");
         }
         return false;
     }
 
-    private void reply(long chatId, String html) throws Exception {
-        client.execute(SendMessage.builder().chatId(chatId).parseMode("HTML").text(html).build());
-    }
 }

@@ -7,6 +7,7 @@ import org.springframework.stereotype.Repository;
 import ru.semavin.financebot.models.entities.Category;
 import ru.semavin.financebot.models.enums.CategoryType;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -49,4 +50,12 @@ public class CategoryRepository {
                 """, new DataClassRowMapper<>(Category.class), id);
         return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
     }
+
+    public List<Category> findAll(UUID groupId) {
+        return jdbc.query("""
+                SELECT id, group_id AS groupId, name, type as categoryType, parent_id AS parentId, created_at AS createdAt
+                from category where group_id=?;
+                """, new DataClassRowMapper<>(Category.class), groupId);
+    }
+
 }

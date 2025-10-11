@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import ru.semavin.financebot.models.entities.Tag;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -28,5 +29,12 @@ public class TagRepository {
                 FROM tag WHERE group_id=? AND slug=?
                 """, new DataClassRowMapper<>(Tag.class), groupId, slug);
         return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
+    }
+
+    public List<Tag> findByCategory(UUID groupId, UUID categoryId) {
+        return jdbc.query("""
+                SELECT id, group_id as groupId, slug, category_id AS categoryId, created_at AS createdAt
+                FROM tag where group_id=? AND category_id=?
+                """, new DataClassRowMapper<>(Tag.class), groupId, categoryId);
     }
 }
